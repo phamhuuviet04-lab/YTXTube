@@ -891,63 +891,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
   }
 
-  const openDonateBtn = document.getElementById('open-donate-btn');
-  const donateBackdrop = document.getElementById('donate-modal-backdrop');
-  const closeDonateBtn = document.getElementById('close-donate-btn');
-  const copyUpiBtn = document.getElementById('copy-upi-btn');
-  const saveQrBtn = document.getElementById('save-qr-btn');
-  const donateNowBtn = document.getElementById('donate-now-btn');
-
-  if (openDonateBtn && donateBackdrop && optionsBackdrop) {
-    openDonateBtn.onclick = () => {
-      optionsBackdrop.style.display = 'none';
-      donateBackdrop.style.display = 'flex';
-    };
-  }
-
-  if (closeDonateBtn && donateBackdrop) {
-    closeDonateBtn.onclick = () => {
-      donateBackdrop.style.display = 'none';
-    };
-  }
-
-  if (donateBackdrop) {
-    donateBackdrop.onclick = (e) => {
-      if (e.target === donateBackdrop) {
-        donateBackdrop.style.display = 'none';
-      }
-    };
-  }
-
-  if (copyUpiBtn) {
-    copyUpiBtn.onclick = () => {
-      const upiEl = document.getElementById('upi-id-text');
-      const upi = upiEl ? upiEl.textContent.trim() : 'koustubhgaikwad7-1@okaxis';
-      copyTextToClipboard(upi);
-      copyUpiBtn.textContent = 'Copied!';
-      setTimeout(() => {
-        copyUpiBtn.textContent = 'Copy';
-      }, 2000);
-    };
-  }
-
-  if (saveQrBtn) {
-    saveQrBtn.onclick = () => {
-      const a = document.createElement('a');
-      a.href = 'upi_qr.png';
-      a.download = 'ytxtube_upi_qr.png';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    };
-  }
-
-  if (donateNowBtn) {
-    donateNowBtn.onclick = () => {
-      window.location.href = 'upi://pay?pa=koustubhgaikwad7-1@okaxis&pn=YTXTube%20Support&cu=INR';
-    };
-  }
-
   const shareBtn = document.getElementById('share-btn');
   if (shareBtn) {
     shareBtn.onclick = () => {
