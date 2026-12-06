@@ -9,21 +9,25 @@ android {
     compileSdkMinor = 0
 
     defaultConfig {
-        applicationId = "com.tensei.ytxtube"
+        applicationId = "com.phamhuuviet.ytxtube"
         minSdk = 24
         targetSdk = 36
-        versionCode = 230
-        versionName = "2.3.0"
+        versionCode = 231
+        versionName = "2.3.1"
     }
 
     signingConfigs {
         create("release") {
-            val keystoreFile = file("release.keystore")
-            if (keystoreFile.exists()) {
+            val keystorePath = System.getenv("KEYSTORE_FILE") ?: "release.keystore"
+            val keystoreFile = file(keystorePath)
+            val ksPassword = System.getenv("KEYSTORE_PASSWORD")
+            val kAlias = System.getenv("KEY_ALIAS")
+            val kPassword = System.getenv("KEY_PASSWORD")
+            if (keystoreFile.exists() && !ksPassword.isNullOrBlank() && !kAlias.isNullOrBlank() && !kPassword.isNullOrBlank()) {
                 storeFile = keystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
-                keyAlias = System.getenv("KEY_ALIAS") ?: "androiddebugkey"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: "android"
+                storePassword = ksPassword
+                keyAlias = kAlias
+                keyPassword = kPassword
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
@@ -40,7 +44,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.findByName("release")?.takeIf { file("release.keystore").exists() } ?: signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.findByName("release")?.takeIf { it.storeFile?.exists() == true }
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -86,13 +86,9 @@ data class UpdateInfo(
  * newer than the latest published release). Keep this in sync with the build.
  */
 internal val RELEASE_NOTES = """
-    • Added Caption support: Choose from all available subtitle and caption languages in the player without playback interruption.
-    • Fixed bottom bar: Liquid Glass active pill now renders behind tab icons and labels, matches glass blur at rest, and clears on hold.
-    • Added multiple Google/YouTube account login: Easily add, switch between, or remove accounts with smooth switching animations.
-    • Added landscape video gestures switch: Easily turn on or off volume (right edge) and brightness (left edge) vertical swipes in Settings.
-    • Adaptive stream quality: Auto resolution adapts to your measured connection speed to prevent buffering on videos and Shorts.
-    • Reorganized Settings: Appearance & Theme followed by General with corrected switch text layouts.
-    • Replaced header mark with the official YTXTube app icon.
+    • Hybrid Recommendation Engine: Syncs YouTube's dynamic Home topic chips when signed in, and builds an on-device personalised Home feed from your WatchHistory, related videos, local subscriptions, and SearchHistory when signed out.
+    • Better YouTube Algorithm Sync: Fixed watch-time locale reporting and added Shorts watch-time reporting when signed in.
+    • Independent Package & Private Signing: Separated applicationId (com.phamhuuviet.ytxtube), updater feed, and private release signing key.
 """.trimIndent()
 
 /**
@@ -201,7 +197,7 @@ class UpdateState(private val scope: CoroutineScope) {
 
     private fun fetchLatest(): UpdateInfo? {
         val request = Request.Builder()
-            .url("https://api.github.com/repos/Koustubh12345/YTXTube/releases/latest")
+            .url("https://api.github.com/repos/phamhuuviet04-lab/YTXTube/releases/latest")
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "YTXTube/${BuildConfig.VERSION_NAME}")
             .build()
