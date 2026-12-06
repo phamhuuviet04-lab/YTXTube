@@ -73,7 +73,7 @@ fun SignInScreen(onDone: () -> Unit, onCancel: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(finishing) {
         finishingSlow = false
         if (finishing) {
-            kotlinx.coroutines.delay(15_000)
+            kotlinx.coroutines.delay(5_000)
             finishingSlow = true
         }
     }
@@ -144,25 +144,51 @@ fun SignInScreen(onDone: () -> Unit, onCancel: () -> Unit) {
 
                         fun checkSignIn(view: WebView, url: String) {
                             if (finishing) return
-                            val c1 = cookies.getCookie("https://www.youtube.com").orEmpty()
-                            val c2 = cookies.getCookie("https://m.youtube.com").orEmpty()
+                            val uri = runCatching { android.net.Uri.parse(url) }.getOrNull()
+                            val host = uri?.host.orEmpty().lowercase()
+                            val path = uri?.path.orEmpty()
+                            // Wait until Google finishes redirecting back to YouTube
+                            // (never trigger on accounts.google.com or mid-redirect /signin,
+                            // which would cover 2-Step Verification or grab incomplete cookies).
+                            val isYouTubeHost = host == "youtube.com" || host.endsWith(".youtube.com")
+                            if (!isYouTubeHost || path.startsWith("/signin")) return
+
+                            cookies.flush()
                             val c3 = cookies.getCookie("https://youtube.com").orEmpty()
-                            val c4 = cookies.getCookie("https://accounts.google.com").orEmpty()
-                            val c5 = if (url.isNotEmpty()) cookies.getCookie(url).orEmpty() else ""
-                            val header = listOf(c1, c2, c3, c4, c5).filter { it.isNotBlank() }.joinToString("; ")
-                            if (!Account.looksSignedIn(header)) return
-                            if (!url.contains("youtube.com") && !header.contains("LOGIN_INFO") && !header.contains("SAPISID")) return
+                            val c2 = cookies.getCookie("https://m.youtube.com").orEmpty()
+                            val c1 = cookies.getCookie("https://www.youtube.com").orEmpty()
+                            val cUrl = if (url.isNotEmpty()) cookies.getCookie(url).orEmpty() else ""
+                            val header = listOf(c3, c2, c1, cUrl).filter { it.isNotBlank() }.joinToString("; ")
+                            if (!Account.hasYouTubeAuthCookie(header)) return
+
                             finishing = true
+                            // Pull clientVersion, visitorData & email straight from the already-loaded
+                            // YouTube WebView (~5ms) instead of re-downloading the ~2MB homepage HTML.
                             view.evaluateJavascript(
-                                """(function(){ try { var m = document.body.innerText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/); return m ? m[0] : ''; } catch(e){ return ''; } })()"""
-                            ) { jsEmail ->
-                                val cleanEmail = jsEmail?.replace("\"", "")?.trim()?.takeIf { it.contains("@") && it.length > 5 }
+                                """(function(){ try { var cfg = (window.ytcfg && window.ytcfg.data_) ? window.ytcfg.data_ : {}; var v = cfg.INNERTUBE_CLIENT_VERSION || ''; var d = cfg.VISITOR_DATA || ''; var t = (document.body && document.body.innerText) ? document.body.innerText : ''; var m = t.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/); return JSON.stringify({v:v, d:d, e:m ? m[0] : ''}); } catch(err){ return '{}'; } })()"""
+                            ) { rawJson ->
+                                var webVersion: String? = null
+                                var webVisitor: String? = null
+                                var cleanEmail: String? = null
+                                runCatching {
+                                    val unquoted = org.json.JSONTokener(rawJson.orEmpty()).nextValue() as? String
+                                    if (!unquoted.isNullOrBlank()) {
+                                        val obj = org.json.JSONObject(unquoted)
+                                        webVersion = obj.optString("v").trim().takeIf { it.isNotBlank() }
+                                        webVisitor = obj.optString("d").trim().takeIf { it.isNotBlank() }
+                                        cleanEmail = obj.optString("e").trim().takeIf { it.contains("@") && it.length > 5 }
+                                    }
+                                }
                                 scope.launch {
-                                    // Never sit on "Finishing sign-in…" forever (#41):
-                                    // the profile fetch used to hang this screen
-                                    // when YouTube was slow to answer.
-                                    val result = kotlinx.coroutines.withTimeoutOrNull(25_000) {
-                                        runCatching { Account.completeSignIn(header, cleanEmail) }
+                                    val result = kotlinx.coroutines.withTimeoutOrNull(12_000) {
+                                        runCatching {
+                                            Account.completeSignIn(
+                                                cookieHeader = header,
+                                                explicitEmail = cleanEmail,
+                                                initialClientVersion = webVersion,
+                                                initialVisitorData = webVisitor,
+                                            )
+                                        }
                                     }
                                     when {
                                         result == null -> {
@@ -186,12 +212,11 @@ fun SignInScreen(onDone: () -> Unit, onCancel: () -> Unit) {
                             override fun onPageFinished(view: WebView, url: String) {
                                 checkSignIn(view, url)
                             }
-                            // NOTE (#41): do NOT check from doUpdateVisitedHistory.
-                            // It fires on mid-login redirects (before 2-Step
-                            // Verification), when session cookies already exist —
-                            // triggering "finishing" there covered the WebView
-                            // with an overlay and made the challenge impossible
-                            // to complete, which looked like a permanent hang.
+                            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                // Safe here because checkSignIn strictly requires a landed youtube.com
+                                // page (not accounts.google.com or /signin) with YouTube SAPISID cookies.
+                                checkSignIn(view, url)
+                            }
                         }
                         loadUrl(SIGN_IN_URL)
                     }

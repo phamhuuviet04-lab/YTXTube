@@ -12,8 +12,8 @@ android {
         applicationId = "com.phamhuuviet.ytxtube"
         minSdk = 24
         targetSdk = 36
-        versionCode = 231
-        versionName = "2.3.1"
+        versionCode = 232
+        versionName = "2.3.2"
     }
 
     signingConfigs {

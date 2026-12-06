@@ -329,15 +329,47 @@ object Account {
         return "SAPISID" in names || "__Secure-3PAPISID" in names || "SID" in names
     }
 
-    suspend fun completeSignIn(cookieHeader: String, explicitEmail: String? = null) = withContext(Dispatchers.IO) {
+    /** Requires SAPISID / __Secure-3PAPISID so SAPISIDHASH InnerTube auth can succeed immediately. */
+    fun hasYouTubeAuthCookie(cookieHeader: String?): Boolean {
+        val names = cookieHeader.orEmpty().split(';').map { it.substringBefore('=').trim() }.toSet()
+        return "SAPISID" in names || "__Secure-3PAPISID" in names
+    }
+
+    suspend fun completeSignIn(
+        cookieHeader: String,
+        explicitEmail: String? = null,
+        initialClientVersion: String? = null,
+        initialVisitorData: String? = null,
+    ) = withContext(Dispatchers.IO) {
         saveActive()
         synchronized(cookies) {
             cookies.clear()
             parseCookieHeader(cookieHeader, cookies)
         }
         persistCookies()
-        refreshClientConfig()
-        val rawP = fetchProfileFromNetwork()
+
+        if (!initialClientVersion.isNullOrBlank()) clientVersion = initialClientVersion
+        if (!initialVisitorData.isNullOrBlank()) visitorData = initialVisitorData
+        if (!initialClientVersion.isNullOrBlank() && !initialVisitorData.isNullOrBlank()) {
+            store?.put(KEY_CLIENT_VERSION, clientVersion)
+            store?.put(KEY_VISITOR, visitorData)
+            store?.put(KEY_CONFIG_AT, System.currentTimeMillis().toString())
+        } else {
+            // Only fetch homepage HTML if the WebView didn't expose ytcfg.
+            val cfgFuture = java.util.concurrent.Executors.newSingleThreadExecutor().let { ex ->
+                ex.submit { runCatching { refreshClientConfig() } }.also { ex.shutdown() }
+            }
+            runCatching { cfgFuture.get(5, java.util.concurrent.TimeUnit.SECONDS) }
+        }
+
+        // Bound profile fetch to 5s so sign-in finishes almost instantaneously;
+        // if YouTube is slow, complete sign-in now and refresh profile in background.
+        val profileExec = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val profileFuture = profileExec.submit<Profile?> { runCatching { fetchProfileFromNetwork() }.getOrNull() }
+        profileExec.shutdown()
+        val rawP = runCatching { profileFuture.get(5, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
+        val needsBgProfileRefresh = rawP == null
+
         val emailRegex = Regex("""[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}""")
         val detectedEmail = explicitEmail
             ?: emailRegex.find(rawP?.handle.orEmpty())?.value
@@ -371,6 +403,26 @@ object Account {
             }
             persistAccounts()
             publish()
+        }
+        if (needsBgProfileRefresh) {
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                val delayed = runCatching { fetchProfileFromNetwork() }.getOrNull() ?: return@launch
+                val cleanName = if (isCleanAccountName(delayed.name)) delayed.name else displayName
+                val updated = Profile(cleanName, delayed.handle ?: p.handle, delayed.avatar ?: p.avatar)
+                withContext(Dispatchers.Main) {
+                    if (activeAccountId != id) return@withContext
+                    profile = updated
+                    val idx = entries.indexOfFirst { it.id == id }
+                    if (idx >= 0) {
+                        entries[idx] = entries[idx].copy(name = updated.name, handle = updated.handle, avatar = updated.avatar)
+                        persistAccounts()
+                    }
+                    store?.apply {
+                        put(KEY_NAME, updated.name); put(KEY_HANDLE, updated.handle); put(KEY_AVATAR, updated.avatar)
+                    }
+                    publish()
+                }
+            }
         }
     }
 

@@ -73,9 +73,9 @@ jobs:
           name: ${{ steps.release_title.outputs.title }}
           files: YTXTube.apk
           body: |
+            • Fast Google Sign-In: Fixed long spinning on "Finishing sign-in…", waits cleanly for YouTube redirect, reads ytcfg directly from WebView, and finishes in ~1-2s with background profile sync.
             • Hybrid Recommendation Engine: YouTube dynamic Home topic chips when signed in + on-device smart personalised Home feed when signed out.
-            • Improved YouTube algorithm sync (fixed watch-time locale & added Shorts watch-time sync).
-            • Fully independent package (`com.phamhuuviet.ytxtube`), updater feed, and private signing key.
+            • Independent package (`com.phamhuuviet.ytxtube`), private signing key, and in-app GitHub updater.
           draft: false
           prerelease: false
         env:

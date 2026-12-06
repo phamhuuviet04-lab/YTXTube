@@ -86,9 +86,9 @@ data class UpdateInfo(
  * newer than the latest published release). Keep this in sync with the build.
  */
 internal val RELEASE_NOTES = """
+    • Fast Google Sign-In (~1-2s): Fixed long spinning on "Finishing sign-in…", stopped triggering prematurely on accounts.google.com, reads ytcfg directly from WebView, and refreshes profile in background if slow.
     • Hybrid Recommendation Engine: Syncs YouTube's dynamic Home topic chips when signed in, and builds an on-device personalised Home feed from your WatchHistory, related videos, local subscriptions, and SearchHistory when signed out.
-    • Better YouTube Algorithm Sync: Fixed watch-time locale reporting and added Shorts watch-time reporting when signed in.
-    • Independent Package & Private Signing: Separated applicationId (com.phamhuuviet.ytxtube), updater feed, and private release signing key.
+    • Better YouTube Algorithm Sync: Fixed watch-time locale reporting and added Shorts watch-time sync when signed in.
 """.trimIndent()
 
 /**
