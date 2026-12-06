@@ -529,6 +529,23 @@ fun ShortsScreen(
                 disliked = st.like == LikeStatus.Dislike
                 subscribed = st.subscribed == true
             }
+            // Report Short watch-time after 3s of viewing so Shorts also sync
+            // to YouTube's Watch History and train personalised recommendations.
+            kotlinx.coroutines.delay(3_000L)
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val session = InnerTube.startWatch(currentId) ?: return@runCatching
+                    InnerTube.pingWatchtime(
+                        session = session,
+                        positionSec = 3.0,
+                        starts = listOf(0.0),
+                        ends = listOf(3.0),
+                        playing = true,
+                        elapsedSec = 3.0,
+                        final = true,
+                    )
+                }
+            }
         }
     }
 

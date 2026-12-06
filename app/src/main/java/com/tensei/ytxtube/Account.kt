@@ -90,6 +90,8 @@ data class FeedPage(
     val channelHeader: ChannelHeaderMeta? = null,
     /** Shorts pulled from the same response, for the Home shelf. */
     val shorts: List<VideoItem> = emptyList(),
+    /** Dynamic category/topic chips for the Home feed (YouTube or on-device). */
+    val chips: List<HomeTopicChip> = emptyList(),
 )
 
 
@@ -705,7 +707,7 @@ object Account {
     private const val CONFIG_FRESH_MS = 6 * 60 * 60 * 1000L
 
     internal fun clientVersion() = clientVersion
-    internal fun visitorData() = visitorData
+    internal fun visitorData() = visitorData ?: RecommendationEngine.anonymousVisitorData()
 
     internal fun cookieHeader(): String = synchronized(cookies) { cookies.entries.joinToString("; ") { "${it.key}=${it.value}" } }
 
@@ -848,7 +850,15 @@ object InnerTube {
                     else -> JSONObject(text)
                 }
             }
-            if (result != null) return result
+            if (result != null) {
+                if (anonymous) {
+                    result.optJSONObject("responseContext")
+                        ?.optString("visitorData")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { RecommendationEngine.updateAnonymousVisitorData(it) }
+                }
+                return result
+            }
             refreshed = true
             Account.refreshConfigIfStale(force = true)
         }
@@ -1777,25 +1787,68 @@ object InnerTube {
 
     private val anonSeenVideoIds = LinkedHashSet<String>()
 
-    suspend fun homeFeed(next: String? = null): FeedPage = withContext(Dispatchers.IO) {
-        // Signed in: this is the real personalised FEwhat_to_watch feed.
-        if (Account.signedIn && (next == null || !next.startsWith("anon_feed:"))) {
+    suspend fun relatedForVideo(videoId: String): List<VideoItem> = withContext(Dispatchers.IO) {
+        if (videoId.isBlank()) return@withContext emptyList()
+        val root = postAny("next", JSONObject().put("videoId", videoId))
+        parseFeed(root, includeShorts = false).videos.filter { it.id != videoId }
+    }
+
+    suspend fun homeFeed(next: String? = null, chipToken: String? = null): FeedPage = withContext(Dispatchers.IO) {
+        // Explicit topic chip selected on Home (either local smart topic or YouTube continuation).
+        if (!chipToken.isNullOrBlank()) {
+            if (chipToken.startsWith("smart_topic:")) {
+                return@withContext RecommendationEngine.smartTopicFeed(chipToken, next)
+            }
+            if (Account.signedIn) {
+                val token = next ?: chipToken
+                val root = post("browse", JSONObject().put("continuation", token))
+                val page = parseFeed(root, includeShorts = false)
+                val shelf = if (next == null) parseShortsItems(root).take(8) else emptyList()
+                return@withContext FeedPage(
+                    videos = page.videos,
+                    next = page.next,
+                    shorts = shelf,
+                )
+            }
+        }
+
+        // Signed in: load the real personalised FEwhat_to_watch feed + YouTube's dynamic topic chips.
+        if (Account.signedIn && (next == null || (!next.startsWith("anon_feed:") && !next.startsWith("smart_feed:")))) {
             val body = if (next != null) JSONObject().put("continuation", next)
                        else JSONObject().put("browseId", "FEwhat_to_watch")
-            val personal = runCatching {
+            val personalResult = runCatching {
                 val root = post("browse", body)
                 val page = parseFeed(root, includeShorts = false)
+                val chips = if (next == null) RecommendationEngine.parseHomeChips(root) else emptyList()
                 // The same response carries the Shorts shelf YouTube shows
                 // on Home — keep those Shorts for the shelf, out of the
                 // video list.
-                FeedPage(page.videos, page.next, shorts = parseShortsItems(root).take(8))
-            }.getOrNull()
+                FeedPage(
+                    videos = page.videos,
+                    next = page.next,
+                    shorts = if (next == null) parseShortsItems(root).take(8) else emptyList(),
+                    chips = chips,
+                )
+            }
+            // Do not silently hide an expired session behind anonymous content.
+            val err = personalResult.exceptionOrNull()
+            if (err is SessionRejectedException) throw err
+
+            val personal = personalResult.getOrNull()
             if (personal != null && (personal.videos.isNotEmpty() || personal.next != null)) {
                 return@withContext personal
             }
         }
 
-        // Signed out (or the personalised request failed/ended): load unlimited infinite feed
+        // Signed out (or a brand-new account with empty FEwhat_to_watch):
+        // build an on-device personalised feed from WatchHistory related videos,
+        // local subscriptions, and SearchHistory instead of random English topics.
+        val smart = runCatching { RecommendationEngine.smartHomeFeed(next) }.getOrNull()
+        if (smart != null && smart.videos.isNotEmpty()) {
+            return@withContext smart
+        }
+
+        // Ultimate safety fallback if everything above returns empty.
         loadAnonymousInfiniteHomeFeed(next)
     }
 
@@ -2113,6 +2166,9 @@ object InnerTube {
     fun pingWatchtime(session: WatchSession, positionSec: Double, starts: List<Double>, ends: List<Double>, playing: Boolean, elapsedSec: Double, final: Boolean) {
         fun f(x: Double) = String.format(java.util.Locale.US, "%.3f", x)
         val rt = f(elapsedSec)
+        val langCode = runCatching { LanguageSettings.effectiveLanguageCode() }.getOrNull().orEmpty().ifBlank { "en" }
+        val countryCode = runCatching { LanguageSettings.effectiveCountryCode() }.getOrNull().orEmpty().ifBlank { "US" }
+        val hlParam = "${langCode}_${countryCode}"
         val query = buildString {
             append("ver=2&cpn=").append(session.cpn)
             append("&cmt=").append(f(positionSec))
@@ -2121,7 +2177,7 @@ object InnerTube {
             append("&state=").append(if (playing) "playing" else "paused")
             append("&rt=").append(rt).append("&rtn=").append(rt).append("&rti=").append(elapsedSec.toInt())
             append("&lact=").append(Random.nextInt(800, 4000))
-            append("&volume=100&muted=0&fs=0&hl=en_US&cr=US&c=WEB&cver=").append(Account.clientVersion())
+            append("&volume=100&muted=0&fs=0&hl=").append(hlParam).append("&cr=").append(countryCode).append("&c=WEB&cver=").append(Account.clientVersion())
             if (final) append("&final=1")
         }
         ping(session.watchtimeUrl, query)

@@ -71,6 +71,9 @@ class FeedState(
     /** Shorts shelf items carried by the first page (Home). */
     var shorts by mutableStateOf<List<VideoItem>>(emptyList())
         private set
+    /** Dynamic topic chips carried by the first page (Home). */
+    var chips by mutableStateOf<List<HomeTopicChip>>(emptyList())
+        private set
     var loading by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -101,6 +104,7 @@ class FeedState(
                 .onSuccess {
                     videos = it.videos
                     if (it.shorts.isNotEmpty()) shorts = it.shorts
+                    if (it.chips.isNotEmpty()) chips = it.chips
                     next = it.next
                     generation++
                     if (freshOnRefresh) it.videos.forEach { v -> shown += v.id }
@@ -146,13 +150,18 @@ class FeedState(
             pages++
         }
         if (fresh.isEmpty()) return first
-        return FeedPage(fresh.values.toList(), token, shorts = first.shorts)
+        return FeedPage(fresh.values.toList(), token, shorts = first.shorts, chips = first.chips)
+    }
+
+    internal fun clearShownForTopicSwitch() {
+        shown.clear()
+        next = null
     }
 
     fun reset() {
         job?.cancel()
         shown.clear()
-        videos = emptyList(); shorts = emptyList(); next = null; loaded = false; loading = false; error = null
+        videos = emptyList(); shorts = emptyList(); chips = emptyList(); next = null; loaded = false; loading = false; error = null
     }
 
     private companion object {
@@ -170,7 +179,17 @@ class FeedState(
 @Stable
 class LibraryData(scope: CoroutineScope) {
 
-    val home = FeedState(scope, freshOnRefresh = true) { InnerTube.homeFeed(it) }
+    var activeHomeTopicToken by mutableStateOf<String?>(null)
+        private set
+
+    val home = FeedState(scope, freshOnRefresh = true) { InnerTube.homeFeed(it, chipToken = activeHomeTopicToken) }
+
+    fun selectHomeTopic(token: String?) {
+        if (token == activeHomeTopicToken) return
+        activeHomeTopicToken = token
+        home.clearShownForTopicSwitch()
+        home.refresh()
+    }
     val subscriptions = FeedState(scope) {
         // Signed out: serve the on-device subscriptions imported from a
         // Takeout CSV (#45) instead of failing with "signed out".
@@ -202,6 +221,8 @@ class LibraryData(scope: CoroutineScope) {
     }
 
     fun reset() {
+        activeHomeTopicToken = null
+        RecommendationEngine.clearSessionSeen()
         home.reset(); subscriptions.reset(); history.reset()
         channels = emptyList(); playlists = emptyList()
     }

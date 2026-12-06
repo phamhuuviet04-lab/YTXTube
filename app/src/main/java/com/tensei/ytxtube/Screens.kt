@@ -107,8 +107,17 @@ private fun AnonHomeBanner(onSignIn: () -> Unit, onSearch: () -> Unit) {
     ) {
         Icon(Icons.Rounded.AccountCircle, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(32.dp))
         Column(Modifier.weight(1f)) {
-            Text("Sign in for recommendations", fontWeight = FontWeight.Medium, fontSize = 14.sp)
-            Text("Showing popular videos · Tap to personalise", color = c.onSurfaceVariant, fontSize = 12.sp)
+            val hasLocalTaste = WatchHistory.videos.isNotEmpty() || SearchHistory.queries.isNotEmpty() || LocalSubscriptions.channels.isNotEmpty()
+            Text(
+                if (hasLocalTaste) "Sync recommendations with YouTube" else "Sign in for recommendations",
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+            )
+            Text(
+                if (hasLocalTaste) "Personalised on-device from your history · Tap to sign in" else "Showing popular videos · Tap to personalise",
+                color = c.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
         }
     }
 }
@@ -176,6 +185,54 @@ fun HomeFilterChips(
 }
 
 @Composable
+fun HomeTopicChips(
+    chips: List<HomeTopicChip>,
+    selectedToken: String?,
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = isDarkTheme()
+    val isAmoled = ThemeSettings.mode == "amoled"
+    LazyRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(chips, key = { it.token ?: "all_${it.label}" }) { chip ->
+            val isSelected = chip.token == selectedToken
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        when {
+                            isSelected -> if (isDark || isAmoled) Color.White else Color.Black
+                            isAmoled -> Color(0xFF161616)
+                            isDark -> Color(0xFF272727)
+                            else -> Color(0xFFE5E5E5)
+                        }
+                    )
+                    .pressable(pressedScale = 0.94f) { onSelect(chip.token) }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    chip.label,
+                    color = when {
+                        isSelected -> if (isDark || isAmoled) Color.Black else Color.White
+                        isDark || isAmoled -> Color.White
+                        else -> Color(0xFF0F0F0F)
+                    },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun HomeScreen(
     lib: LibraryData,
     contentPadding: PaddingValues,
@@ -187,17 +244,19 @@ fun HomeScreen(
     scrollToTop: Int = 0,
 ) {
     val signedIn = Account.signedIn
+    val hasDynamicChips = lib.home.chips.isNotEmpty()
     var activeFilter by remember { mutableStateOf(HomeFilter.All) }
     LaunchedEffect(signedIn) {
         if (lib.home.videos.isEmpty()) lib.home.ensureLoaded()
         if (signedIn && lib.channels.isEmpty()) lib.loadChannels()
     }
     LaunchedEffect(activeFilter) {
-        if (activeFilter == HomeFilter.Subscribed && lib.channels.isEmpty()) {
+        if (!hasDynamicChips && activeFilter == HomeFilter.Subscribed && lib.channels.isEmpty()) {
             lib.loadChannels()
         }
     }
-    val filteredVideos = remember(lib.home.videos, activeFilter, lib.channels) {
+    val filteredVideos = remember(lib.home.videos, activeFilter, lib.channels, hasDynamicChips) {
+        if (hasDynamicChips) return@remember null
         when (activeFilter) {
             HomeFilter.All -> null
             HomeFilter.Today -> lib.home.videos.filter {
@@ -219,12 +278,21 @@ fun HomeScreen(
             HomeFilter.Live -> lib.home.videos.filter { it.isLive }
         }
     }
+    val activeScrollKey: Any? = if (hasDynamicChips) lib.activeHomeTopicToken else activeFilter
     CollapsingHeaderLayout(
-        resetKey = scrollToTop to (lib.home.generation to activeFilter),
+        resetKey = scrollToTop to (lib.home.generation to activeScrollKey),
         header = {
             Column(Modifier.fillMaxWidth()) {
                 ScreenHeader(title = "YTXTube", brandMark = true) { HeaderActions(onSearch, onAccount) }
-                HomeFilterChips(selected = activeFilter, onSelect = { activeFilter = it })
+                if (hasDynamicChips) {
+                    HomeTopicChips(
+                        chips = lib.home.chips,
+                        selectedToken = lib.activeHomeTopicToken,
+                        onSelect = { lib.selectHomeTopic(it) },
+                    )
+                } else {
+                    HomeFilterChips(selected = activeFilter, onSelect = { activeFilter = it })
+                }
             }
         },
     ) { top ->
@@ -249,8 +317,8 @@ fun HomeScreen(
                 scrollToTop = scrollToTop,
                 indicatorTop = top,
                 videos = filteredVideos,
-                filterScrollKey = activeFilter,
-                shortsShelf = if (activeFilter == HomeFilter.All) lib.home.shorts else emptyList(),
+                filterScrollKey = activeScrollKey,
+                shortsShelf = if ((hasDynamicChips && lib.activeHomeTopicToken == null) || (!hasDynamicChips && activeFilter == HomeFilter.All)) lib.home.shorts else emptyList(),
                 onOpenShort = onOpenShorts,
                 header = {
                     if (!signedIn) {
