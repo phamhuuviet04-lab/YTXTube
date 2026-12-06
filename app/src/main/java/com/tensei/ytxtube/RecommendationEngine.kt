@@ -208,32 +208,28 @@ object RecommendationEngine {
             acc.video to (acc.score + chBoost + topicBoost + popularityBonus)
         }.sortedByDescending { it.second }
 
-        // Diversity pass: avoid consecutive same-channel cards and cap per channel.
-        val result = ArrayList<VideoItem>(scored.size)
+        // Greedy diversity interleaving: always pick the highest-scoring
+        // eligible candidate from a different channel than the previous card,
+        // while capping each channel at maxPerChannel.
+        val remaining = scored.map { it.first }.toMutableList()
+        val result = ArrayList<VideoItem>(remaining.size)
         val perChannel = HashMap<String, Int>()
-        val deferred = ArrayList<VideoItem>()
         var lastChannel: String? = null
 
-        for ((video, _) in scored) {
-            val ch = channelKey(video.channelId(), video.channel).ifBlank { video.id }
-            val count = perChannel[ch] ?: 0
-            if (count >= maxPerChannel) continue
-            if (ch == lastChannel) {
-                deferred += video
-                continue
+        while (remaining.isNotEmpty()) {
+            val pickIdx = remaining.indexOfFirst { video ->
+                val ch = channelKey(video.channelId(), video.channel).ifBlank { video.id }
+                (perChannel[ch] ?: 0) < maxPerChannel && ch != lastChannel
+            }.takeIf { it >= 0 } ?: remaining.indexOfFirst { video ->
+                val ch = channelKey(video.channelId(), video.channel).ifBlank { video.id }
+                (perChannel[ch] ?: 0) < maxPerChannel
             }
-            result += video
-            perChannel[ch] = count + 1
+            if (pickIdx < 0) break
+            val chosen = remaining.removeAt(pickIdx)
+            val ch = channelKey(chosen.channelId(), chosen.channel).ifBlank { chosen.id }
+            result += chosen
+            perChannel[ch] = (perChannel[ch] ?: 0) + 1
             lastChannel = ch
-        }
-
-        for (video in deferred) {
-            val ch = channelKey(video.channelId(), video.channel).ifBlank { video.id }
-            val count = perChannel[ch] ?: 0
-            if (count < maxPerChannel) {
-                result += video
-                perChannel[ch] = count + 1
-            }
         }
         return result
     }

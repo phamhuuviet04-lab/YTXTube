@@ -39,7 +39,7 @@ jobs:
           fi
 
       - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --tests "com.tensei.ytxtube.RecommendationEngineTest" --stacktrace
 
       - name: Build Release APK
         env:

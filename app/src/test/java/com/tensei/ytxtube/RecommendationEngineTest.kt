@@ -154,7 +154,13 @@ class RecommendationEngineTest {
             2,
             ranked.count { it.channel == "Fav Channel" },
         )
-        assertEquals("Unrelated low-score video should be at the bottom", "vidOther001", ranked.last().id)
+        // Greedy interleaving separates fav1 and fav2 with another channel so Fav Channel cards aren't back-to-back.
+        for (i in 1 until ranked.size) {
+            assertFalse(
+                "Adjacent videos should not be from the same channel when alternatives exist",
+                ranked[i].channel == ranked[i - 1].channel,
+            )
+        }
     }
 
     @Test
